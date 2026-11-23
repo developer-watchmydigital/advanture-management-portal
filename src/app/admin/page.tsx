@@ -44,8 +44,12 @@ import {
   Ticket,
   CircleDollarSign,
   Wine,
-  Utensils
+  Utensils,
+  Building2,
+  UserCheck
 } from 'lucide-react';
+import MasterAdminHub from '@/components/admin/MasterAdminHub';
+import { Workspace } from '@/db/schema';
 
 export default function AdminPage() {
   const {
@@ -75,10 +79,13 @@ export default function AdminPage() {
     deleteCasinoVenue
   } = useApp();
 
-  // Authentication State
+  // Authentication & Multi-Tenant State
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isMasterAdmin, setIsMasterAdmin] = useState(false);
+  const [isImpersonating, setIsImpersonating] = useState(false);
+  const [currentWorkspace, setCurrentWorkspace] = useState<Workspace | null>(null);
   const [loginError, setLoginError] = useState('');
   const [heroSaveMessage, setHeroSaveMessage] = useState<string | null>(null);
   const [cinematicSaveMessage, setCinematicSaveMessage] = useState<string | null>(null);
@@ -86,7 +93,7 @@ export default function AdminPage() {
   // Mobile Navigation Sidebar Drawer State
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'hero' | 'cinematic' | 'tours' | 'casino' | 'gallery' | 'reviews' | 'users'
+    'workspaces' | 'dashboard' | 'hero' | 'cinematic' | 'tours' | 'casino' | 'gallery' | 'reviews' | 'users'
   >('dashboard');
 
   // User Logins & Logs State
@@ -175,41 +182,124 @@ export default function AdminPage() {
   const [venueFormTagline, setVenueFormTagline] = useState('');
   const [venueFormImage, setVenueFormImage] = useState('');
 
-  // Load Auth from sessionStorage
+  // Load Auth state from server API / cookie
   useEffect(() => {
-    try {
-      const token = sessionStorage.getItem('goa_admin_token');
-      if (token === 'VALID_SECURE_ADMIN_SESSION_2026') {
-        setIsAuthenticated(true);
+    const checkAuth = async () => {
+      try {
+        const res = await fetch('/api/auth/me');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.isAuthenticated) {
+            setIsAuthenticated(true);
+            setIsMasterAdmin(data.isMasterAdmin);
+            setCurrentWorkspace(data.workspace);
+            const impersonating = Boolean(data.user?.isImpersonating);
+            setIsImpersonating(impersonating);
+            if (data.isMasterAdmin && !impersonating) {
+              setActiveTab('workspaces');
+            }
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('Auth check error:', err);
       }
-    } catch (e) {
-      console.error(e);
-    }
+
+      // Fallback check from sessionStorage
+      try {
+        const token = sessionStorage.getItem('goa_admin_token');
+        if (token === 'VALID_SECURE_ADMIN_SESSION_2026') {
+          setIsAuthenticated(true);
+          setIsMasterAdmin(true);
+          setActiveTab('workspaces');
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    };
+
+    checkAuth();
   }, []);
 
-  // Secret Login Handler
-  const handleLogin = (e: React.FormEvent) => {
+  // Login Handler: Scoped to workspace, or elevates to Master Admin with master credentials
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    if (username.trim() === 'admin' && password === 'GoaAdventure2026!Secret#') {
-      setIsAuthenticated(true);
-      try {
-        sessionStorage.setItem('goa_admin_token', 'VALID_SECURE_ADMIN_SESSION_2026');
-      } catch (err) {
-        console.error(err);
+
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        setIsAuthenticated(true);
+        const isSuper = data.user.role === 'super_admin';
+        setIsMasterAdmin(isSuper);
+        setIsImpersonating(false);
+        try {
+          sessionStorage.setItem('goa_admin_token', 'VALID_SECURE_ADMIN_SESSION_2026');
+        } catch (err) {
+          console.error(err);
+        }
+
+        // Fetch resolved workspace context
+        try {
+          const meRes = await fetch('/api/auth/me');
+          if (meRes.ok) {
+            const meData = await meRes.json();
+            setCurrentWorkspace(meData.workspace);
+          }
+        } catch (e) {}
+
+        if (isSuper) {
+          setActiveTab('workspaces');
+        } else {
+          setActiveTab('dashboard');
+        }
+        return;
+      } else {
+        setLoginError(data.error || 'Invalid credentials! Access denied.');
       }
-    } else {
-      setLoginError('Invalid secret credentials! Access denied.');
+    } catch (err: any) {
+      setLoginError(err.message || 'Login network error.');
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch (e) {}
+
     setIsAuthenticated(false);
+    setIsMasterAdmin(false);
+    setIsImpersonating(false);
     try {
       sessionStorage.removeItem('goa_admin_token');
     } catch (e) {
       console.error(e);
     }
+  };
+
+  const handleExitImpersonation = async () => {
+    try {
+      await fetch('/api/admin/exit-impersonate', { method: 'POST' });
+    } catch (e) {}
+
+    setIsImpersonating(false);
+    setActiveTab('workspaces');
+
+    try {
+      const res = await fetch('/api/auth/me');
+      if (res.ok) {
+        const data = await res.json();
+        setIsMasterAdmin(data.isMasterAdmin);
+        setCurrentWorkspace(data.workspace);
+      }
+    } catch (e) {}
   };
 
   // Helper: File to Base64 DataURL
@@ -690,111 +780,160 @@ export default function AdminPage() {
             <div className="flex items-center space-x-3 pb-4 border-b border-zinc-800">
               <img src="/logo.png" alt="Logo" className="h-10 w-auto object-contain" />
               <div>
-                <h2 className="text-sm font-black text-white leading-tight">Admin CMS</h2>
+                <h2 className="text-sm font-black text-white leading-tight">
+                  {isMasterAdmin && !isImpersonating ? 'Master Platform' : (currentWorkspace?.name || 'Admin CMS')}
+                </h2>
                 <span className="text-[10px] text-amber-400 font-extrabold uppercase">
-                  Watch My Trip
+                  {isMasterAdmin && !isImpersonating ? 'Super Admin' : (currentWorkspace?.subdomain ? `${currentWorkspace.subdomain}.watchmydigital.com` : 'Tenant CMS')}
                 </span>
               </div>
             </div>
 
             {/* Sidebar Tab Buttons */}
             <nav className="flex-1 space-y-1.5 text-xs font-bold">
-              <button
-                onClick={() => setActiveTab('dashboard')}
-                className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
-                  activeTab === 'dashboard'
-                    ? 'bg-amber-500 text-zinc-950 shadow-md'
-                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                }`}
-              >
-                <LayoutDashboard className="w-4 h-4" />
-                <span>1. Dashboard</span>
-              </button>
+              {isMasterAdmin && !isImpersonating ? (
+                // ----------------------------------------------------
+                // PURE MASTER ADMIN VIEW: Only SaaS platform controls
+                // ----------------------------------------------------
+                <div className="space-y-3">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-400/80 px-1">
+                    Platform Management
+                  </div>
 
-              <button
-                onClick={() => setActiveTab('hero')}
-                className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
-                  activeTab === 'hero'
-                    ? 'bg-amber-500 text-zinc-950 shadow-md'
-                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                }`}
-              >
-                <Sliders className="w-4 h-4" />
-                <span>2. Hero Section</span>
-              </button>
+                  <button
+                    onClick={() => setActiveTab('workspaces')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'workspaces'
+                        ? 'bg-amber-500 text-zinc-950 shadow-lg shadow-amber-500/20 font-black'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <Building2 className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>Workspaces Hub</span>
+                  </button>
 
-              <button
-                onClick={() => setActiveTab('cinematic')}
-                className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
-                  activeTab === 'cinematic'
-                    ? 'bg-amber-500 text-zinc-950 shadow-md'
-                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                }`}
-              >
-                <Film className="w-4 h-4" />
-                <span>3. 4K Showcase</span>
-              </button>
+                  <div className="pt-4 border-t border-zinc-800/80 px-2 space-y-2 text-zinc-400 text-[11px] leading-relaxed">
+                    <div className="font-bold text-zinc-200">How Tenant CMS works:</div>
+                    <div>
+                      Each tenant has their own isolated website content (tours, bookings, casino packages).
+                    </div>
+                    <div className="text-amber-400/90 font-medium">
+                      💡 To view or edit a specific tenant's CMS, click <strong>"Impersonate"</strong> in the Workspaces Hub.
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                // ----------------------------------------------------
+                // TENANT CMS VIEW: Content management for specific tenant
+                // ----------------------------------------------------
+                <>
+                  {isMasterAdmin && isImpersonating && (
+                    <button
+                      onClick={handleExitImpersonation}
+                      className="w-full flex items-center space-x-2 px-3 py-2.5 mb-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-xl transition text-[11px]"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Back to Workspaces Hub</span>
+                    </button>
+                  )}
 
-              <button
-                onClick={() => setActiveTab('tours')}
-                className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
-                  activeTab === 'tours'
-                    ? 'bg-amber-500 text-zinc-950 shadow-md'
-                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                }`}
-              >
-                <Package className="w-4 h-4" />
-                <span>4. Top Packages</span>
-              </button>
+                  <button
+                    onClick={() => setActiveTab('dashboard')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'dashboard'
+                        ? 'bg-amber-500 text-zinc-950 shadow-md'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <LayoutDashboard className="w-4 h-4" />
+                    <span>1. Dashboard</span>
+                  </button>
 
-              <button
-                onClick={() => setActiveTab('casino')}
-                className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
-                  activeTab === 'casino'
-                    ? 'bg-amber-500 text-zinc-950 shadow-md'
-                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                }`}
-              >
-                <Ticket className="w-4 h-4 text-amber-400 font-bold" />
-                <span>5. Casino Tariffs</span>
-              </button>
+                  <button
+                    onClick={() => setActiveTab('hero')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'hero'
+                        ? 'bg-amber-500 text-zinc-950 shadow-md'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <Sliders className="w-4 h-4" />
+                    <span>2. Hero Section</span>
+                  </button>
 
-              <button
-                onClick={() => setActiveTab('gallery')}
-                className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
-                  activeTab === 'gallery'
-                    ? 'bg-amber-500 text-zinc-950 shadow-md'
-                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                }`}
-              >
-                <Camera className="w-4 h-4" />
-                <span>6. Manage Gallery</span>
-              </button>
+                  <button
+                    onClick={() => setActiveTab('cinematic')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'cinematic'
+                        ? 'bg-amber-500 text-zinc-950 shadow-md'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <Film className="w-4 h-4" />
+                    <span>3. 4K Showcase</span>
+                  </button>
 
-              <button
-                onClick={() => setActiveTab('reviews')}
-                className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
-                  activeTab === 'reviews'
-                    ? 'bg-amber-500 text-zinc-950 shadow-md'
-                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                }`}
-              >
-                <Star className="w-4 h-4" />
-                <span>7. Reviews</span>
-              </button>
+                  <button
+                    onClick={() => setActiveTab('tours')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'tours'
+                        ? 'bg-amber-500 text-zinc-950 shadow-md'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <Package className="w-4 h-4" />
+                    <span>4. Top Packages</span>
+                  </button>
 
-              <button
-                onClick={() => setActiveTab('users')}
-                className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
-                  activeTab === 'users'
-                    ? 'bg-amber-500 text-zinc-950 shadow-md'
-                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                }`}
-              >
-                <Users className="w-4 h-4 text-emerald-400" />
-                <span>8. User Logins & Logs</span>
-              </button>
+                  <button
+                    onClick={() => setActiveTab('casino')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'casino'
+                        ? 'bg-amber-500 text-zinc-950 shadow-md'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <Ticket className="w-4 h-4 text-amber-400 font-bold" />
+                    <span>5. Casino Tariffs</span>
+                  </button>
 
+                  <button
+                    onClick={() => setActiveTab('gallery')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'gallery'
+                        ? 'bg-amber-500 text-zinc-950 shadow-md'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>6. Manage Gallery</span>
+                  </button>
+
+                  <button
+                    onClick={() => setActiveTab('reviews')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'reviews'
+                        ? 'bg-amber-500 text-zinc-950 shadow-md'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <Star className="w-4 h-4" />
+                    <span>7. Reviews</span>
+                  </button>
+
+                  <button
+                    onClick={() => setActiveTab('users')}
+                    className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-xl transition ${
+                      activeTab === 'users'
+                        ? 'bg-amber-500 text-zinc-950 shadow-md'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <Users className="w-4 h-4 text-emerald-400" />
+                    <span>8. User Logins & Logs</span>
+                  </button>
+                </>
+              )}
             </nav>
 
             {/* Sidebar Bottom Actions */}
@@ -838,6 +977,7 @@ export default function AdminPage() {
           {isMobileNavOpen && (
             <div className="md:hidden bg-zinc-900 border-b border-zinc-800 p-4 space-y-2 animate-in slide-in-from-top-4 z-30">
               {[
+                ...(isMasterAdmin ? [{ id: 'workspaces', label: '🌟 Workspaces Hub', icon: Building2 }] : []),
                 { id: 'dashboard', label: '1. Dashboard', icon: LayoutDashboard },
                 { id: 'hero', label: '2. Hero Section', icon: Sliders },
                 { id: 'cinematic', label: '3. 4K Showcase', icon: Film },
@@ -888,6 +1028,46 @@ export default function AdminPage() {
 
           {/* MAIN CONTENT AREA */}
           <section className="flex-1 p-4 sm:p-8 bg-zinc-950 overflow-y-auto max-w-7xl mx-auto w-full">
+            {/* MASTER ADMIN TAB: WORKSPACES */}
+            {activeTab === 'workspaces' && (
+              <MasterAdminHub
+                currentWorkspaceId={currentWorkspace?.id}
+                onWorkspaceSwitched={(ws) => {
+                  setCurrentWorkspace(ws);
+                  setIsImpersonating(true);
+                  setActiveTab('dashboard');
+                }}
+              />
+            )}
+
+            {/* ACTIVE IMPERSONATION NOTICE BANNER */}
+            {isMasterAdmin && isImpersonating && (
+              <div className="mb-6 p-4 bg-gradient-to-r from-amber-500/20 via-zinc-900 to-amber-500/10 border border-amber-500/40 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+                <div className="flex items-center space-x-3">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500 text-zinc-950 flex items-center justify-center font-bold shadow-md">
+                    <UserCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-black text-white flex items-center space-x-2">
+                      <span>Currently Impersonating Tenant:</span>
+                      <span className="text-amber-400 font-bold">{currentWorkspace?.name}</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-400 font-mono">
+                      Subdomain: {currentWorkspace?.subdomain} • ID: {currentWorkspace?.id}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleExitImpersonation}
+                  className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/30 rounded-xl text-xs font-bold transition flex items-center space-x-2 shrink-0 shadow"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Exit Impersonation & Return to Workspaces Hub</span>
+                </button>
+              </div>
+            )}
+
             {/* TAB 1: DASHBOARD & REVENUE SYSTEM */}
             {activeTab === 'dashboard' && (
               <div className="space-y-8">

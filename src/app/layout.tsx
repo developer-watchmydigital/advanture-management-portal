@@ -3,6 +3,8 @@ import { Outfit, Playfair_Display } from 'next/font/google';
 import './globals.css';
 import { AppProvider } from '@/context/AppContext';
 import { AuthProvider } from '@/context/AuthContext';
+import { TenantThemeProvider } from '@/components/TenantThemeProvider';
+import { getWorkspaceContext } from '@/lib/workspaceContext';
 import LoginModal from '@/components/LoginModal';
 
 import JsonLd from '@/components/JsonLd';
@@ -84,21 +86,29 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children
 }: {
   children: React.ReactNode;
 }) {
+  const workspace = await getWorkspaceContext();
+
   return (
     <html lang="en" data-scroll-behavior="smooth" className={`${outfit.variable} ${playfair.variable} scroll-smooth`} suppressHydrationWarning>
       <body className="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen" suppressHydrationWarning>
-        <AuthProvider>
-          <AppProvider>
-            {children}
-            <LoginModal />
-            <JsonLd />
-          </AppProvider>
-        </AuthProvider>
+        <TenantThemeProvider
+          settings={workspace.settings}
+          workspaceName={workspace.name}
+          subdomain={workspace.subdomain}
+        >
+          <AuthProvider>
+            <AppProvider>
+              {children}
+              <LoginModal />
+              <JsonLd />
+            </AppProvider>
+          </AuthProvider>
+        </TenantThemeProvider>
       </body>
     </html>
   );

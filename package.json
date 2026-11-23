@@ -11,7 +11,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
-    "db:reset": "drizzle-kit reset"
+    "db:reset": "drizzle-kit reset",
+    "test": "tsx --test tests/multi-tenant.test.ts"
   },
   "dependencies": {
     "@types/canvas-confetti": "^1.9.0",
