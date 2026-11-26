@@ -124,6 +124,42 @@ async function resolveWorkspace(query: { subdomain?: string; customDomain?: stri
   return memoryWs;
 }
 
+export function extractTenantIdentifiersFromHost(hostname: string): {
+  subdomain: string | null;
+  customDomain: string | null;
+} {
+  const host = hostname.split(':')[0].toLowerCase();
+  const isLocalhost = host === 'localhost' || host.endsWith('.localhost');
+  const isAdventureSubdomain = host.endsWith('.adventure.watchmydigital.com');
+  const isBaseDomain = host.endsWith('.watchmydigital.com') || host === 'watchmydigital.com';
+
+  if (isLocalhost) {
+    return {
+      subdomain: host === 'localhost' ? 'adventure' : host.replace('.localhost', ''),
+      customDomain: null,
+    };
+  }
+
+  if (isAdventureSubdomain) {
+    return {
+      subdomain: host.replace('.adventure.watchmydigital.com', ''),
+      customDomain: null,
+    };
+  }
+
+  if (isBaseDomain) {
+    return {
+      subdomain: host === 'watchmydigital.com' ? 'www' : host.replace('.watchmydigital.com', ''),
+      customDomain: null,
+    };
+  }
+
+  return {
+    subdomain: null,
+    customDomain: host,
+  };
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -138,24 +174,11 @@ export async function proxy(request: NextRequest) {
 
   // 2. Read Host header
   const rawHost = request.headers.get('x-forwarded-host') || request.headers.get('host') || '';
+  const { subdomain: parsedSubdomain, customDomain } = extractTenantIdentifiersFromHost(rawHost);
+  let extractedSubdomain = parsedSubdomain;
   const hostname = rawHost.split(':')[0].toLowerCase();
 
-  const isLocalhost = hostname === 'localhost' || hostname.endsWith('.localhost');
-  const isBaseDomain = hostname.endsWith('.watchmydigital.com') || hostname === 'watchmydigital.com';
-
-  let extractedSubdomain: string | null = null;
-  let customDomain: string | null = null;
-
-  if (isLocalhost) {
-    extractedSubdomain = hostname === 'localhost' ? 'adventure' : hostname.replace('.localhost', '');
-  } else if (isBaseDomain) {
-    extractedSubdomain = hostname === 'watchmydigital.com' ? 'www' : hostname.replace('.watchmydigital.com', '');
-  } else {
-    // Custom domain (e.g. watchmyadventure.com)
-    customDomain = hostname;
-  }
-
-  // 3. Dedicated master admin subdomain handling (admin.watchmydigital.com)
+  // 3. Dedicated master admin subdomain handling (admin.watchmydigital.com or admin.adventure.watchmydigital.com)
   if (extractedSubdomain === 'admin') {
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set('x-is-master-admin-domain', 'true');
@@ -169,9 +192,14 @@ export async function proxy(request: NextRequest) {
   }
 
   // 4. Resolve Workspace
-  const workspace = await resolveWorkspace(
+  let workspace = await resolveWorkspace(
     extractedSubdomain ? { subdomain: extractedSubdomain } : { customDomain: customDomain! }
   );
+
+  // Fallback: If not found by subdomain, also try custom domain with full hostname
+  if (!workspace && extractedSubdomain && !hostname.endsWith('.localhost') && hostname !== 'localhost') {
+    workspace = await resolveWorkspace({ customDomain: hostname });
+  }
 
   // 5. Tenant Not Found -> 404
   if (!workspace) {

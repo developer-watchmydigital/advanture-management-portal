@@ -6,6 +6,8 @@ import { createWorkspaceTransaction, setWorkspaceStatus, impersonateWorkspace, i
 import { getTenantUploadDirectory, getTenantUploadFilePath } from '../src/lib/uploads';
 import { getTenantCacheKey } from '../src/lib/cache';
 
+import { extractTenantIdentifiersFromHost } from '../src/proxy';
+
 test('Multi-Tenant SaaS Isolation Test Suite', async (t) => {
   const wsAId = 'ws_tenant_alpha';
   const wsBId = 'ws_tenant_beta';
@@ -233,5 +235,30 @@ test('Multi-Tenant SaaS Isolation Test Suite', async (t) => {
     // Cross-password attack must fail
     assert.ok(!verifyPassword(masterPass, tenantHash), 'Master password MUST NOT verify against tenant hash');
     assert.ok(!verifyPassword(tenantPass, masterHash), 'Tenant password MUST NOT verify against master hash');
+  });
+
+  await t.test('10. Host Resolution: Multi-level subdomains and custom domains', () => {
+    // abc.adventure.watchmydigital.com -> abc
+    const nested = extractTenantIdentifiersFromHost('abc.adventure.watchmydigital.com:443');
+    assert.equal(nested.subdomain, 'abc');
+    assert.equal(nested.customDomain, null);
+
+    // adventure.watchmydigital.com -> adventure
+    const base = extractTenantIdentifiersFromHost('adventure.watchmydigital.com');
+    assert.equal(base.subdomain, 'adventure');
+    assert.equal(base.customDomain, null);
+
+    // admin.adventure.watchmydigital.com -> admin
+    const adminNested = extractTenantIdentifiersFromHost('admin.adventure.watchmydigital.com');
+    assert.equal(adminNested.subdomain, 'admin');
+
+    // direct custom domain: myadventuretours.com
+    const custom = extractTenantIdentifiersFromHost('myadventuretours.com');
+    assert.equal(custom.subdomain, null);
+    assert.equal(custom.customDomain, 'myadventuretours.com');
+
+    // localhost testing: xyz.localhost:3000 -> xyz
+    const local = extractTenantIdentifiersFromHost('xyz.localhost:3000');
+    assert.equal(local.subdomain, 'xyz');
   });
 });
