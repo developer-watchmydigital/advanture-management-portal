@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
+import { getPgPoolConfig } from '../src/lib/pgConnection';
 
 function safeDatabaseTarget(url: string): string {
   try {
@@ -15,16 +16,6 @@ function safeDatabaseTarget(url: string): string {
   } catch {
     return '(invalid DATABASE_URL)';
   }
-}
-
-function poolSsl(url: string): false | { rejectUnauthorized: boolean } {
-  if (/sslmode=(require|verify-full|verify-ca)/i.test(url)) {
-    return { rejectUnauthorized: false };
-  }
-  if (process.env.NODE_ENV === 'production') {
-    return { rejectUnauthorized: false };
-  }
-  return false;
 }
 
 async function main() {
@@ -48,8 +39,7 @@ async function main() {
   console.log(`[db:migrate] Target: ${target}`);
 
   const pool = new Pool({
-    connectionString: databaseUrl,
-    ssl: poolSsl(databaseUrl),
+    ...getPgPoolConfig(databaseUrl),
   });
 
   try {
